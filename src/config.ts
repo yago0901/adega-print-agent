@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-const ORIGENS_PADRAO = ["https://seu-dominio.com.br", "http://localhost:3000"];
+const ORIGENS_PADRAO = ["https://adega-gs-ayrosa.vercel.app/", "http://localhost:3000"];
 
 const ConfigSchema = z.object({
   port: z.number().int().default(9101),
