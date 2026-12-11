@@ -9714,6 +9714,11 @@ var require_node_thermal_printer = __commonJS({
   }
 });
 
+// src/index.ts
+var import_node_http2 = __toESM(require("node:http"), 1);
+var import_node_fs = require("node:fs");
+var import_node_path3 = require("node:path");
+
 // src/autostart.ts
 var import_node_child_process = require("node:child_process");
 var import_node_util = require("node:util");
@@ -13775,9 +13780,9 @@ var coerce = {
 var NEVER = INVALID;
 
 // src/config.ts
-var ORIGENS_PADRAO = ["https://seu-dominio.com.br", "http://localhost:3000"];
+var ORIGENS_PADRAO = ["https://adega-gs-ayrosa.vercel.app", "http://localhost:3000"];
 var ConfigSchema = external_exports.object({
-  port: external_exports.number().int().default(9101),
+  port: external_exports.number().int().default(9013),
   allowedOrigins: external_exports.array(external_exports.string()).default(ORIGENS_PADRAO)
 });
 function configPath() {
@@ -14102,25 +14107,67 @@ function startServer(config) {
 }
 
 // src/index.ts
+var caminhoLog = (0, import_node_path3.join)((0, import_node_path3.dirname)(configPath()), "agent.log");
+function log(mensagem) {
+  console.log(mensagem);
+  try {
+    (0, import_node_fs.mkdirSync)((0, import_node_path3.dirname)(caminhoLog), { recursive: true });
+    (0, import_node_fs.appendFileSync)(caminhoLog, `[${(/* @__PURE__ */ new Date()).toISOString()}] ${mensagem}
+`);
+  } catch {
+  }
+}
+function sair(codigo) {
+  if (codigo !== 0 && process.stdin.isTTY) {
+    console.log(`
+Detalhes salvos em ${caminhoLog}`);
+    console.log("Pressione Enter para fechar...");
+    process.stdin.resume();
+    process.stdin.once("data", () => process.exit(codigo));
+    return;
+  }
+  process.exit(codigo);
+}
+function agenteJaAtivo(port) {
+  return new Promise((resolve) => {
+    const req = import_node_http2.default.get({ host: "127.0.0.1", port, path: "/status", timeout: 2e3 }, (res) => {
+      let corpo = "";
+      res.on("data", (parte) => corpo += parte);
+      res.on("end", () => resolve(corpo.includes('"online":true')));
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(false));
+  });
+}
+process.on("uncaughtException", (erro) => {
+  log(`Erro inesperado: ${erro.stack ?? erro.message}`);
+  sair(1);
+});
 async function main() {
   let config;
   try {
     config = await loadConfig();
-  } catch {
-    console.error(`Configura\xE7\xE3o inv\xE1lida em ${configPath()}`);
-    process.exit(1);
+  } catch (erro) {
+    log(`Configura\xE7\xE3o inv\xE1lida em ${configPath()}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    log("Corrija ou apague esse arquivo e abra o agente de novo.");
+    return sair(1);
   }
   const server = startServer(config);
-  server.on("error", (erro) => {
+  server.on("error", async (erro) => {
     if (erro.code === "EADDRINUSE") {
-      console.log("O agente j\xE1 est\xE1 em execu\xE7\xE3o");
-      process.exit(0);
+      if (await agenteJaAtivo(config.port)) {
+        log("O agente j\xE1 est\xE1 em execu\xE7\xE3o em segundo plano. Esta janela fecha em 5 segundos.");
+        setTimeout(() => process.exit(0), 5e3);
+        return;
+      }
+      log(`A porta ${config.port} est\xE1 sendo usada por outro programa. Feche-o ou troque "port" em ${configPath()}.`);
+      return sair(1);
     }
-    console.error(erro.message);
-    process.exit(1);
+    log(`Erro ao iniciar o servidor: ${erro.message}`);
+    return sair(1);
   });
   server.on("listening", () => {
-    console.log(`Agente de impress\xE3o ativo em http://127.0.0.1:${config.port}`);
+    log(`Agente de impress\xE3o ativo em http://127.0.0.1:${config.port}`);
     void registrarAutoInicio();
   });
 }

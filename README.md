@@ -1,6 +1,6 @@
-# adega-print-agent
+﻿# adega-print-agent
 
-Agente local que roda no PC do caixa (Windows) e imprime direto na impressora térmica, sem diálogo do navegador. Sem nuvem: o app chama o agente em `http://127.0.0.1:9101` a partir do navegador do caixa.
+Agente local que roda no PC do caixa (Windows) e imprime direto na impressora térmica, sem diálogo do navegador. Sem nuvem: o app chama o agente em `http://127.0.0.1:9013` a partir do navegador do caixa.
 
 ## Antes de usar
 
@@ -8,7 +8,7 @@ Edite a lista `ORIGENS_PADRAO` em `src/config.ts` com o domínio real do seu app
 
 ```json
 {
-  "port": 9101,
+  "port": 9013,
   "allowedOrigins": ["https://seu-dominio.com.br"]
 }
 ```
@@ -72,7 +72,7 @@ Tipos de job: `cupom`, `entrega` e `teste`. Os dois primeiros exigem o `payload`
 ## Chamada a partir do Next
 
 ```ts
-const resposta = await fetch("http://127.0.0.1:9101/print", {
+const resposta = await fetch("http://127.0.0.1:9013/print", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ id: crypto.randomUUID(), type: "cupom", printer, payload: pedido }),
