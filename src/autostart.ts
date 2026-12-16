@@ -15,3 +15,26 @@ export async function registrarAutoInicio(): Promise<void> {
     () => undefined,
   );
 }
+
+/** Remove o agente da inicialização do Windows (Run do usuário atual). */
+export async function removerAutoInicio(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+
+  try {
+    await run("reg", ["delete", CHAVE_RUN, "/v", NOME_VALOR, "/f"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function autoInicioRegistrado(): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+
+  try {
+    const { stdout } = await run("reg", ["query", CHAVE_RUN, "/v", NOME_VALOR]);
+    return stdout.includes(NOME_VALOR);
+  } catch {
+    return false;
+  }
+}

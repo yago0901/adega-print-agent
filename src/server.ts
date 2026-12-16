@@ -1,10 +1,14 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  autoInicioRegistrado,
+  removerAutoInicio,
+} from "./autostart.js";
 import type { AppConfig } from "./config.js";
 import { processJob } from "./dispatch.js";
 import { listWindowsPrinters } from "./printers-list.js";
 import { JobSchema } from "./types.js";
 
-export const AGENT_VERSION = "0.1.0";
+export const AGENT_VERSION = "0.2.0";
 
 const LIMITE_CORPO_BYTES = 1_000_000;
 
@@ -43,10 +47,17 @@ function hostValido(host: string | undefined, port: number): boolean {
 function aplicarCors(res: ServerResponse, origem: string): void {
   res.setHeader("Access-Control-Allow-Origin", origem);
   res.setHeader("Vary", "Origin");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, OPTIONS",
+  );
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Access-Control-Allow-Private-Network", "true");
   res.setHeader("Access-Control-Max-Age", "600");
+}
+
+function agendarEncerramento(): void {
+  setTimeout(() => process.exit(0), 300);
 }
 
 async function tratarImpressao(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -102,7 +113,11 @@ export function startServer(config: AppConfig): http.Server {
     const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
 
     if (req.method === "GET" && pathname === "/status") {
-      responder(res, 200, { online: true, version: AGENT_VERSION });
+      responder(res, 200, {
+        online: true,
+        version: AGENT_VERSION,
+        autostart: await autoInicioRegistrado(),
+      });
       return;
     }
 
@@ -113,6 +128,21 @@ export function startServer(config: AppConfig): http.Server {
 
     if (req.method === "POST" && pathname === "/print") {
       await tratarImpressao(req, res);
+      return;
+    }
+
+    // Encerra o processo agora; se estiver no inicializar, volta no próximo boot.
+    if (req.method === "POST" && pathname === "/shutdown") {
+      responder(res, 200, { ok: true, action: "shutdown" });
+      agendarEncerramento();
+      return;
+    }
+
+    // Remove do inicializar do Windows e encerra. Só volta se baixar e executar de novo.
+    if (req.method === "POST" && pathname === "/disable") {
+      const removed = await removerAutoInicio();
+      responder(res, 200, { ok: true, action: "disable", autostartRemoved: removed });
+      agendarEncerramento();
       return;
     }
 

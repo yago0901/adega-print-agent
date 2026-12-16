@@ -40,7 +40,7 @@ npm run teste -- spooler:NOME_DO_COMPARTILHAMENTO
 npm run exe
 ```
 
-O arquivo sai em `release/adega-print-agent.exe`. Ao ser executado pela primeira vez, ele se registra para iniciar com o Windows. Se já estiver rodando, a segunda execução apenas avisa e fecha.
+O arquivo sai em `release/adega-print-agent.exe`. Ao ser executado pela primeira vez, ele se registra para iniciar com o Windows. Se já houver um agente na porta (inclusive versão antiga), o novo encerra o anterior e assume o lugar.
 
 ## API
 
@@ -49,10 +49,14 @@ Todas as rotas aceitam apenas as origens configuradas.
 `GET /status`
 
 ```json
-{ "online": true, "version": "0.1.0" }
+{ "online": true, "version": "0.2.0", "autostart": true }
 ```
 
 `GET /printers` lista as impressoras instaladas no Windows.
+
+`POST /shutdown` encerra o agente agora (continua no inicializar do Windows se já estava).
+
+`POST /disable` remove do inicializar e encerra. Só volta se baixar e executar o `.exe` de novo.
 
 `POST /print` com `Content-Type: application/json`:
 
