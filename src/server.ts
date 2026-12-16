@@ -8,7 +8,7 @@ import { processJob } from "./dispatch.js";
 import { listWindowsPrinters } from "./printers-list.js";
 import { JobSchema } from "./types.js";
 
-export const AGENT_VERSION = "0.2.1";
+export const AGENT_VERSION = "0.2.2";
 
 const LIMITE_CORPO_BYTES = 1_000_000;
 

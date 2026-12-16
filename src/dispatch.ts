@@ -1,4 +1,9 @@
-import { buildDeliverySlip, buildReceipt, buildTestReceipt } from "./layout/receipt.js";
+import {
+  buildCompletedDeliverySlip,
+  buildDeliverySlip,
+  buildReceipt,
+  buildTestReceipt,
+} from "./layout/receipt.js";
 import { sendToPrinter } from "./transport/index.js";
 import { PedidoSchema, type Job } from "./types.js";
 
@@ -16,9 +21,11 @@ function montarBuffer(job: Job): Buffer {
   if (job.type === "teste") return buildTestReceipt(job.printer);
 
   const pedido = PedidoSchema.parse(job.payload);
-  return job.type === "cupom"
-    ? buildReceipt(job.printer, pedido)
-    : buildDeliverySlip(job.printer, pedido);
+  if (job.type === "cupom") return buildReceipt(job.printer, pedido);
+  if (job.type === "entrega_concluida") {
+    return buildCompletedDeliverySlip(job.printer, pedido);
+  }
+  return buildDeliverySlip(job.printer, pedido);
 }
 
 export async function processJob(job: Job): Promise<void> {

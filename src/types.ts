@@ -15,24 +15,37 @@ export const ItemSchema = z.object({
   unitPrice: z.number(),
 });
 
+export const PagamentoLinhaSchema = z.object({
+  descricao: z.string(),
+  valor: z.number(),
+});
+
 export const PedidoSchema = z.object({
   loja: z.string(),
-  numero: z.number().int(),
+  numero: z.union([z.string().min(1), z.number().int()]),
   criadoEm: z.string(),
   cliente: z.object({
     nome: z.string(),
     telefone: z.string().optional(),
   }),
   endereco: z.string().optional(),
-  itens: z.array(ItemSchema),
+  itens: z.array(ItemSchema).default([]),
   total: z.number(),
-  pagamento: z.string(),
+  pagamento: z.string().optional(),
+  pagamentos: z.array(PagamentoLinhaSchema).optional(),
+  troco: z.number().optional(),
+  recebido: z.number().optional(),
+  levarMaquininha: z.boolean().optional(),
+  aCobrar: z.number().optional(),
+  fiado: z.number().optional(),
+  taxaEntrega: z.number().optional(),
+  motoboy: z.string().optional(),
   observacao: z.string().optional(),
 });
 
 export const JobSchema = z.object({
   id: z.string().min(1),
-  type: z.enum(["cupom", "entrega", "teste"]),
+  type: z.enum(["cupom", "entrega", "entrega_concluida", "teste"]),
   printer: PrinterConfigSchema,
   payload: z.unknown().optional(),
 });

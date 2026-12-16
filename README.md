@@ -71,7 +71,7 @@ Todas as rotas aceitam apenas as origens configuradas.
 
 Respostas: `200 {"status":"impresso"}`, `400` para dados inválidos e `500 {"status":"erro","error":"..."}` quando a impressora falha.
 
-Tipos de job: `cupom`, `entrega` e `teste`. Os dois primeiros exigem o `payload` descrito em `src/types.ts` (`PedidoSchema`). Um `id` já impresso é ignorado, o que evita cupom duplicado.
+Tipos de job: `cupom`, `entrega`, `entrega_concluida` e `teste`. Os três primeiros exigem o `payload` descrito em `src/types.ts` (`PedidoSchema`). Um `id` já impresso é ignorado, o que evita cupom duplicado.
 
 ## Chamada a partir do Next
 

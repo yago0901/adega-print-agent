@@ -5914,9 +5914,9 @@ var require_dank_do_while = __commonJS({
       var end = false;
       concurrent = concurrent || 1;
       for (var x = 0; x < concurrent; x++) {
-        run4(fn);
+        run5(fn);
       }
-      function run4(fn2) {
+      function run5(fn2) {
         setImmediate(function() {
           pending += 1;
           fn2(function(cont) {
@@ -5925,7 +5925,7 @@ var require_dank_do_while = __commonJS({
               end = true;
             }
             if (!end) {
-              run4(fn2);
+              run5(fn2);
             } else if (end && pending === 0) {
               done();
             }
@@ -9715,7 +9715,6 @@ var require_node_thermal_printer = __commonJS({
 });
 
 // src/index.ts
-var import_node_http2 = __toESM(require("node:http"), 1);
 var import_node_fs = require("node:fs");
 var import_node_path3 = require("node:path");
 
@@ -9731,6 +9730,24 @@ async function registrarAutoInicio() {
   await run("reg", ["add", CHAVE_RUN, "/v", NOME_VALOR, "/t", "REG_SZ", "/d", comando, "/f"]).catch(
     () => void 0
   );
+}
+async function removerAutoInicio() {
+  if (process.platform !== "win32") return false;
+  try {
+    await run("reg", ["delete", CHAVE_RUN, "/v", NOME_VALOR, "/f"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function autoInicioRegistrado() {
+  if (process.platform !== "win32") return false;
+  try {
+    const { stdout } = await run("reg", ["query", CHAVE_RUN, "/v", NOME_VALOR]);
+    return stdout.includes(NOME_VALOR);
+  } catch {
+    return false;
+  }
 }
 
 // src/config.ts
@@ -13799,8 +13816,133 @@ async function loadConfig() {
   }
 }
 
-// src/server.ts
+// src/replace-running.ts
+var import_node_child_process2 = require("node:child_process");
 var import_node_http = __toESM(require("node:http"), 1);
+var import_node_util2 = require("node:util");
+var run2 = (0, import_node_util2.promisify)(import_node_child_process2.execFile);
+function lerStatus(port) {
+  return new Promise((resolve) => {
+    const req = import_node_http.default.get(
+      { host: "127.0.0.1", port, path: "/status", timeout: 2e3 },
+      (res) => {
+        let corpo = "";
+        res.on("data", (parte) => corpo += parte);
+        res.on("end", () => {
+          try {
+            const data = JSON.parse(corpo);
+            resolve({
+              online: Boolean(data.online),
+              version: data.version
+            });
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.on("error", () => resolve(null));
+  });
+}
+function pedirShutdown(port) {
+  return new Promise((resolve) => {
+    const req = import_node_http.default.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/shutdown",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": 2
+        },
+        timeout: 2500
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode !== void 0 && res.statusCode < 400);
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on("error", () => resolve(false));
+    req.end("{}");
+  });
+}
+async function pidNaPorta(port) {
+  if (process.platform !== "win32") return null;
+  try {
+    const { stdout } = await run2(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`
+      ],
+      { windowsHide: true }
+    );
+    const pid = Number(String(stdout).trim());
+    return Number.isFinite(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+async function matarPid(pid) {
+  if (process.platform !== "win32") return false;
+  try {
+    await run2("taskkill.exe", ["/PID", String(pid), "/F"], { windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function esperar(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function substituirAgenteAnterior(port, log2) {
+  const status = await lerStatus(port);
+  if (!status?.online) {
+    const pid2 = await pidNaPorta(port);
+    if (pid2 && pid2 !== process.pid) {
+      log2(`Porta ${port} ocupada (PID ${pid2}). Encerrando processo...`);
+      await matarPid(pid2);
+      await esperar(800);
+      return true;
+    }
+    return false;
+  }
+  log2(
+    `J\xE1 existe um agente na porta ${port}${status.version ? ` (v${status.version})` : ""}. Substituindo...`
+  );
+  if (await pedirShutdown(port)) {
+    await esperar(800);
+    if (!(await lerStatus(port))?.online) {
+      log2("Agente anterior encerrado via /shutdown.");
+      return true;
+    }
+  }
+  const pid = await pidNaPorta(port);
+  if (pid && pid !== process.pid) {
+    log2(`Encerrando processo anterior (PID ${pid})...`);
+    const ok = await matarPid(pid);
+    if (ok) {
+      await esperar(800);
+      log2("Agente anterior encerrado.");
+      return true;
+    }
+  }
+  log2("N\xE3o foi poss\xEDvel encerrar o agente anterior automaticamente.");
+  return false;
+}
+
+// src/server.ts
+var import_node_http2 = __toESM(require("node:http"), 1);
 
 // src/layout/receipt.ts
 var import_node_thermal_printer = __toESM(require_node_thermal_printer(), 1);
@@ -13818,16 +13960,20 @@ function criar(config) {
     lineCharacter: "-"
   });
 }
-function buildReceipt(config, pedido) {
-  const printer = criar(config);
-  printer.alignCenter();
-  printer.bold(true);
-  printer.println(pedido.loja);
-  printer.bold(false);
-  printer.println(`Pedido #${pedido.numero}`);
-  printer.println(formatarData(pedido.criadoEm));
-  printer.alignLeft();
-  printer.drawLine();
+function numeroPedido(pedido) {
+  return String(pedido.numero);
+}
+function imprimirLinhas(printer, text) {
+  if (!text) return;
+  for (const line of text.split("\n")) {
+    if (line.trim()) printer.println(line);
+  }
+}
+function imprimirCliente(printer, pedido) {
+  printer.println(`Cliente: ${pedido.cliente.nome}`);
+  if (pedido.cliente.telefone) printer.println(`Tel: ${pedido.cliente.telefone}`);
+}
+function imprimirItens(printer, pedido) {
   for (const item of pedido.itens) {
     printer.println(item.name);
     printer.leftRight(
@@ -13835,15 +13981,54 @@ function buildReceipt(config, pedido) {
       moeda.format(item.qty * item.unitPrice)
     );
   }
+}
+function imprimirPagamentos(printer, pedido) {
+  if (pedido.pagamentos && pedido.pagamentos.length > 0) {
+    for (const pagamento of pedido.pagamentos) {
+      printer.leftRight(pagamento.descricao, moeda.format(pagamento.valor));
+    }
+    return;
+  }
+  if (pedido.pagamento) {
+    printer.println(`Pagamento: ${pedido.pagamento}`);
+  }
+}
+function imprimirValores(printer, pedido) {
+  if (pedido.taxaEntrega && pedido.taxaEntrega > 0) {
+    printer.leftRight("Taxa de entrega", moeda.format(pedido.taxaEntrega));
+  }
+  if (pedido.fiado && pedido.fiado > 0) {
+    printer.leftRight("Fiado", moeda.format(pedido.fiado));
+  }
+  if (pedido.recebido && pedido.recebido > 0) {
+    printer.leftRight("Dinheiro recebido", moeda.format(pedido.recebido));
+  }
+  if (pedido.troco && pedido.troco > 0) {
+    printer.bold(true);
+    printer.leftRight("TROCO", moeda.format(pedido.troco));
+    printer.bold(false);
+  }
+}
+function buildReceipt(config, pedido) {
+  const printer = criar(config);
+  printer.alignCenter();
+  printer.bold(true);
+  printer.println(pedido.loja);
+  printer.bold(false);
+  printer.println(`Pedido #${numeroPedido(pedido)}`);
+  printer.println(formatarData(pedido.criadoEm));
+  printer.alignLeft();
+  printer.drawLine();
+  imprimirItens(printer, pedido);
   printer.drawLine();
   printer.bold(true);
   printer.leftRight("TOTAL", moeda.format(pedido.total));
   printer.bold(false);
-  printer.println(`Pagamento: ${pedido.pagamento}`);
+  imprimirPagamentos(printer, pedido);
+  imprimirValores(printer, pedido);
   printer.drawLine();
-  printer.println(`Cliente: ${pedido.cliente.nome}`);
-  if (pedido.cliente.telefone) printer.println(`Tel: ${pedido.cliente.telefone}`);
-  if (pedido.endereco) printer.println(`Entrega: ${pedido.endereco}`);
+  imprimirCliente(printer, pedido);
+  imprimirLinhas(printer, pedido.endereco);
   if (pedido.observacao) printer.println(`Obs: ${pedido.observacao}`);
   printer.newLine();
   printer.cut();
@@ -13854,7 +14039,8 @@ function buildDeliverySlip(config, pedido) {
   printer.alignCenter();
   printer.bold(true);
   printer.println("ENTREGA");
-  printer.println(`Pedido #${pedido.numero}`);
+  printer.println(pedido.loja);
+  printer.println(`Pedido #${numeroPedido(pedido)}`);
   printer.bold(false);
   printer.println(formatarData(pedido.criadoEm));
   printer.alignLeft();
@@ -13863,13 +14049,54 @@ function buildDeliverySlip(config, pedido) {
   printer.println(pedido.cliente.nome);
   printer.bold(false);
   if (pedido.cliente.telefone) printer.println(`Tel: ${pedido.cliente.telefone}`);
-  printer.println(pedido.endereco ?? "Retirada no balc\xE3o");
-  if (pedido.observacao) printer.println(`Obs: ${pedido.observacao}`);
+  imprimirLinhas(printer, pedido.endereco ?? "Endere\xE7o n\xE3o informado");
+  if (pedido.motoboy) printer.println(`Motoboy: ${pedido.motoboy}`);
+  if (pedido.itens.length > 0) {
+    printer.drawLine();
+    imprimirItens(printer, pedido);
+  }
   printer.drawLine();
   printer.bold(true);
-  printer.leftRight("A COBRAR", moeda.format(pedido.total));
+  printer.leftRight("TOTAL", moeda.format(pedido.total));
   printer.bold(false);
-  printer.println(`Pagamento: ${pedido.pagamento}`);
+  imprimirPagamentos(printer, pedido);
+  if (pedido.aCobrar !== void 0) {
+    printer.bold(true);
+    printer.leftRight("A COBRAR", moeda.format(pedido.aCobrar));
+    printer.bold(false);
+  }
+  imprimirValores(printer, pedido);
+  printer.drawLine();
+  printer.bold(true);
+  printer.println(
+    pedido.levarMaquininha ? "LEVAR MAQUININHA: SIM" : "LEVAR MAQUININHA: N\xC3O"
+  );
+  printer.bold(false);
+  if (pedido.observacao) printer.println(`Obs: ${pedido.observacao}`);
+  printer.newLine();
+  printer.cut();
+  return printer.getBuffer();
+}
+function buildCompletedDeliverySlip(config, pedido) {
+  const printer = criar(config);
+  printer.alignCenter();
+  printer.bold(true);
+  printer.println("ENTREGA CONCLUIDA");
+  printer.println(pedido.loja);
+  printer.println(`Pedido #${numeroPedido(pedido)}`);
+  printer.bold(false);
+  printer.println(formatarData(pedido.criadoEm));
+  printer.alignLeft();
+  printer.drawLine();
+  imprimirCliente(printer, pedido);
+  imprimirLinhas(printer, pedido.endereco);
+  if (pedido.motoboy) printer.println(`Motoboy: ${pedido.motoboy}`);
+  printer.drawLine();
+  printer.bold(true);
+  printer.leftRight("TOTAL", moeda.format(pedido.total));
+  printer.bold(false);
+  imprimirPagamentos(printer, pedido);
+  imprimirValores(printer, pedido);
   printer.newLine();
   printer.cut();
   return printer.getBuffer();
@@ -13891,20 +14118,114 @@ function buildTestReceipt(config) {
 }
 
 // src/transport/spooler.ts
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 var import_node_crypto = require("node:crypto");
 var import_promises2 = require("node:fs/promises");
 var import_node_os2 = require("node:os");
 var import_node_path2 = require("node:path");
-var import_node_util2 = require("node:util");
-var run2 = (0, import_node_util2.promisify)(import_node_child_process2.execFile);
-async function sendSpooler(shareName, buffer) {
-  const file = (0, import_node_path2.join)((0, import_node_os2.tmpdir)(), `${(0, import_node_crypto.randomUUID)()}.bin`);
-  await (0, import_promises2.writeFile)(file, buffer);
+var import_node_util3 = require("node:util");
+var run3 = (0, import_node_util3.promisify)(import_node_child_process3.execFile);
+var RAW_PRINT_SCRIPT = `
+param(
+  [Parameter(Mandatory = $true)][string]$PrinterName,
+  [Parameter(Mandatory = $true)][string]$FilePath
+)
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class AdegaRawPrinter {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct DOCINFO {
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+  }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern bool OpenPrinter(string pPrinterName, out IntPtr phPrinter, IntPtr pDefault);
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern int StartDocPrinter(IntPtr hPrinter, int Level, ref DOCINFO di);
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
+}
+"@
+if (-not (Test-Path -LiteralPath $FilePath)) {
+  throw "Arquivo de impressao nao encontrado."
+}
+$bytes = [System.IO.File]::ReadAllBytes($FilePath)
+$handle = [IntPtr]::Zero
+if (-not [AdegaRawPrinter]::OpenPrinter($PrinterName, [ref]$handle, [IntPtr]::Zero)) {
+  $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+  throw "Nao foi possivel abrir a impressora '$PrinterName' (codigo $code). Confira se ela esta instalada neste Windows."
+}
+try {
+  $doc = New-Object AdegaRawPrinter+DOCINFO
+  $doc.pDocName = "Adega GS"
+  $doc.pDataType = "RAW"
+  if ([AdegaRawPrinter]::StartDocPrinter($handle, 1, [ref]$doc) -eq 0) {
+    throw "A impressora '$PrinterName' recusou o documento."
+  }
   try {
-    await run2("cmd", ["/c", "copy", "/b", file, `\\\\localhost\\${shareName}`]);
+    if (-not [AdegaRawPrinter]::StartPagePrinter($handle)) {
+      throw "A impressora '$PrinterName' recusou a pagina."
+    }
+    $ptr = [Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
+    try {
+      [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $ptr, $bytes.Length)
+      $written = 0
+      if (-not [AdegaRawPrinter]::WritePrinter($handle, $ptr, $bytes.Length, [ref]$written)) {
+        throw "Falha ao enviar os dados para '$PrinterName'."
+      }
+    } finally {
+      [Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
+    }
+    [void][AdegaRawPrinter]::EndPagePrinter($handle)
+  } finally {
+    [void][AdegaRawPrinter]::EndDocPrinter($handle)
+  }
+} finally {
+  [void][AdegaRawPrinter]::ClosePrinter($handle)
+}
+`;
+async function sendSpooler(printerName, buffer) {
+  const id = (0, import_node_crypto.randomUUID)();
+  const file = (0, import_node_path2.join)((0, import_node_os2.tmpdir)(), `${id}.bin`);
+  const script = (0, import_node_path2.join)((0, import_node_os2.tmpdir)(), `${id}.ps1`);
+  await (0, import_promises2.writeFile)(file, buffer);
+  await (0, import_promises2.writeFile)(script, RAW_PRINT_SCRIPT, "utf8");
+  try {
+    await run3(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        script,
+        "-PrinterName",
+        printerName,
+        "-FilePath",
+        file
+      ],
+      { windowsHide: true }
+    );
+  } catch (erro) {
+    const stderr = erro && typeof erro === "object" && "stderr" in erro ? String(erro.stderr ?? "") : "";
+    const linha = stderr.split(/\r?\n/).map((item) => item.trim()).find(
+      (item) => item.startsWith("Nao foi possivel") || item.startsWith("A impressora") || item.startsWith("Falha ao enviar") || item.startsWith("Arquivo de impressao")
+    );
+    throw new Error(linha || `Falha ao imprimir em "${printerName}".`);
   } finally {
     await (0, import_promises2.unlink)(file).catch(() => void 0);
+    await (0, import_promises2.unlink)(script).catch(() => void 0);
   }
 }
 
@@ -13927,7 +14248,7 @@ async function sendToPrinter(printer, buffer) {
     await sendTcp(printer.host, printer.port, buffer);
     return;
   }
-  if (!printer.shareName) throw new Error("Impressora USB sem nome de compartilhamento");
+  if (!printer.shareName) throw new Error("Selecione a impressora do Windows.");
   await sendSpooler(printer.shareName, buffer);
 }
 
@@ -13945,23 +14266,35 @@ var ItemSchema = external_exports.object({
   qty: external_exports.number(),
   unitPrice: external_exports.number()
 });
+var PagamentoLinhaSchema = external_exports.object({
+  descricao: external_exports.string(),
+  valor: external_exports.number()
+});
 var PedidoSchema = external_exports.object({
   loja: external_exports.string(),
-  numero: external_exports.number().int(),
+  numero: external_exports.union([external_exports.string().min(1), external_exports.number().int()]),
   criadoEm: external_exports.string(),
   cliente: external_exports.object({
     nome: external_exports.string(),
     telefone: external_exports.string().optional()
   }),
   endereco: external_exports.string().optional(),
-  itens: external_exports.array(ItemSchema),
+  itens: external_exports.array(ItemSchema).default([]),
   total: external_exports.number(),
-  pagamento: external_exports.string(),
+  pagamento: external_exports.string().optional(),
+  pagamentos: external_exports.array(PagamentoLinhaSchema).optional(),
+  troco: external_exports.number().optional(),
+  recebido: external_exports.number().optional(),
+  levarMaquininha: external_exports.boolean().optional(),
+  aCobrar: external_exports.number().optional(),
+  fiado: external_exports.number().optional(),
+  taxaEntrega: external_exports.number().optional(),
+  motoboy: external_exports.string().optional(),
   observacao: external_exports.string().optional()
 });
 var JobSchema = external_exports.object({
   id: external_exports.string().min(1),
-  type: external_exports.enum(["cupom", "entrega", "teste"]),
+  type: external_exports.enum(["cupom", "entrega", "entrega_concluida", "teste"]),
   printer: PrinterConfigSchema,
   payload: external_exports.unknown().optional()
 });
@@ -13978,7 +14311,11 @@ function registrar(jobId) {
 function montarBuffer(job) {
   if (job.type === "teste") return buildTestReceipt(job.printer);
   const pedido = PedidoSchema.parse(job.payload);
-  return job.type === "cupom" ? buildReceipt(job.printer, pedido) : buildDeliverySlip(job.printer, pedido);
+  if (job.type === "cupom") return buildReceipt(job.printer, pedido);
+  if (job.type === "entrega_concluida") {
+    return buildCompletedDeliverySlip(job.printer, pedido);
+  }
+  return buildDeliverySlip(job.printer, pedido);
 }
 async function processJob(job) {
   if (jobsProcessados.has(job.id)) return;
@@ -13988,12 +14325,12 @@ async function processJob(job) {
 }
 
 // src/printers-list.ts
-var import_node_child_process3 = require("node:child_process");
-var import_node_util3 = require("node:util");
-var run3 = (0, import_node_util3.promisify)(import_node_child_process3.execFile);
+var import_node_child_process4 = require("node:child_process");
+var import_node_util4 = require("node:util");
+var run4 = (0, import_node_util4.promisify)(import_node_child_process4.execFile);
 async function listWindowsPrinters() {
   try {
-    const { stdout } = await run3("powershell", [
+    const { stdout } = await run4("powershell", [
       "-NoProfile",
       "-Command",
       "Get-Printer | Select-Object Name,ShareName | ConvertTo-Json"
@@ -14007,7 +14344,7 @@ async function listWindowsPrinters() {
 }
 
 // src/server.ts
-var AGENT_VERSION = "0.1.0";
+var AGENT_VERSION = "0.2.2";
 var LIMITE_CORPO_BYTES = 1e6;
 function responder(res, status, corpo) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -14039,10 +14376,16 @@ function hostValido(host, port) {
 function aplicarCors(res, origem) {
   res.setHeader("Access-Control-Allow-Origin", origem);
   res.setHeader("Vary", "Origin");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, OPTIONS"
+  );
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Access-Control-Allow-Private-Network", "true");
   res.setHeader("Access-Control-Max-Age", "600");
+}
+function agendarEncerramento() {
+  setTimeout(() => process.exit(0), 300);
 }
 async function tratarImpressao(req, res) {
   if (!req.headers["content-type"]?.includes("application/json")) {
@@ -14069,7 +14412,7 @@ async function tratarImpressao(req, res) {
   }
 }
 function startServer(config) {
-  const server = import_node_http.default.createServer(async (req, res) => {
+  const server = import_node_http2.default.createServer(async (req, res) => {
     if (!hostValido(req.headers.host, config.port)) {
       responder(res, 403, { error: "Host inv\xE1lido" });
       return;
@@ -14089,7 +14432,11 @@ function startServer(config) {
     }
     const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
     if (req.method === "GET" && pathname === "/status") {
-      responder(res, 200, { online: true, version: AGENT_VERSION });
+      responder(res, 200, {
+        online: true,
+        version: AGENT_VERSION,
+        autostart: await autoInicioRegistrado()
+      });
       return;
     }
     if (req.method === "GET" && pathname === "/printers") {
@@ -14098,6 +14445,17 @@ function startServer(config) {
     }
     if (req.method === "POST" && pathname === "/print") {
       await tratarImpressao(req, res);
+      return;
+    }
+    if (req.method === "POST" && pathname === "/shutdown") {
+      responder(res, 200, { ok: true, action: "shutdown" });
+      agendarEncerramento();
+      return;
+    }
+    if (req.method === "POST" && pathname === "/disable") {
+      const removed = await removerAutoInicio();
+      responder(res, 200, { ok: true, action: "disable", autostartRemoved: removed });
+      agendarEncerramento();
       return;
     }
     responder(res, 404, { error: "Rota n\xE3o encontrada" });
@@ -14128,17 +14486,6 @@ Detalhes salvos em ${caminhoLog}`);
   }
   process.exit(codigo);
 }
-function agenteJaAtivo(port) {
-  return new Promise((resolve) => {
-    const req = import_node_http2.default.get({ host: "127.0.0.1", port, path: "/status", timeout: 2e3 }, (res) => {
-      let corpo = "";
-      res.on("data", (parte) => corpo += parte);
-      res.on("end", () => resolve(corpo.includes('"online":true')));
-    });
-    req.on("timeout", () => req.destroy());
-    req.on("error", () => resolve(false));
-  });
-}
 process.on("uncaughtException", (erro) => {
   log(`Erro inesperado: ${erro.stack ?? erro.message}`);
   sair(1);
@@ -14148,19 +14495,31 @@ async function main() {
   try {
     config = await loadConfig();
   } catch (erro) {
-    log(`Configura\xE7\xE3o inv\xE1lida em ${configPath()}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    log(
+      `Configura\xE7\xE3o inv\xE1lida em ${configPath()}: ${erro instanceof Error ? erro.message : String(erro)}`
+    );
     log("Corrija ou apague esse arquivo e abra o agente de novo.");
     return sair(1);
   }
+  await substituirAgenteAnterior(config.port, log);
   const server = startServer(config);
   server.on("error", async (erro) => {
     if (erro.code === "EADDRINUSE") {
-      if (await agenteJaAtivo(config.port)) {
-        log("O agente j\xE1 est\xE1 em execu\xE7\xE3o em segundo plano. Esta janela fecha em 5 segundos.");
-        setTimeout(() => process.exit(0), 5e3);
-        return;
+      const trocou = await substituirAgenteAnterior(config.port, log);
+      if (trocou) {
+        try {
+          server.listen(config.port, "127.0.0.1");
+          return;
+        } catch (retryErro) {
+          log(
+            `Ainda n\xE3o foi poss\xEDvel abrir a porta ${config.port}: ${retryErro instanceof Error ? retryErro.message : String(retryErro)}`
+          );
+          return sair(1);
+        }
       }
-      log(`A porta ${config.port} est\xE1 sendo usada por outro programa. Feche-o ou troque "port" em ${configPath()}.`);
+      log(
+        `A porta ${config.port} est\xE1 sendo usada por outro programa. Feche-o ou troque "port" em ${configPath()}.`
+      );
       return sair(1);
     }
     log(`Erro ao iniciar o servidor: ${erro.message}`);
