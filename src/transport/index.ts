@@ -9,6 +9,6 @@ export async function sendToPrinter(printer: PrinterConfig, buffer: Buffer): Pro
     return;
   }
 
-  if (!printer.shareName) throw new Error("Impressora USB sem nome de compartilhamento");
+  if (!printer.shareName) throw new Error("Selecione a impressora do Windows.");
   await sendSpooler(printer.shareName, buffer);
 }
