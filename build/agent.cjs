@@ -13951,7 +13951,7 @@ function formatarData(iso) {
   return new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 function criar(config) {
-  return new import_node_thermal_printer.ThermalPrinter({
+  const printer = new import_node_thermal_printer.ThermalPrinter({
     type: import_node_thermal_printer.PrinterTypes.EPSON,
     interface: "tcp://127.0.0.1",
     characterSet: config.codePage === "CP860" ? import_node_thermal_printer.CharacterSet.PC860_PORTUGUESE : import_node_thermal_printer.CharacterSet.PC850_MULTILINGUAL,
@@ -13959,6 +13959,8 @@ function criar(config) {
     removeSpecialCharacters: false,
     lineCharacter: "-"
   });
+  printer.bold(true);
+  return printer;
 }
 function numeroPedido(pedido) {
   return String(pedido.numero);
@@ -13975,7 +13977,9 @@ function imprimirCliente(printer, pedido) {
 }
 function imprimirItens(printer, pedido) {
   for (const item of pedido.itens) {
+    printer.setTextDoubleHeight();
     printer.println(item.name);
+    printer.setTextNormal();
     printer.leftRight(
       `${item.qty} x ${moeda.format(item.unitPrice)}`,
       moeda.format(item.qty * item.unitPrice)
@@ -14004,26 +14008,26 @@ function imprimirValores(printer, pedido) {
     printer.leftRight("Dinheiro recebido", moeda.format(pedido.recebido));
   }
   if (pedido.troco && pedido.troco > 0) {
-    printer.bold(true);
+    printer.setTextDoubleHeight();
     printer.leftRight("TROCO", moeda.format(pedido.troco));
-    printer.bold(false);
+    printer.setTextNormal();
   }
 }
 function buildReceipt(config, pedido) {
   const printer = criar(config);
   printer.alignCenter();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.println(pedido.loja);
-  printer.bold(false);
   printer.println(`Pedido #${numeroPedido(pedido)}`);
+  printer.setTextNormal();
   printer.println(formatarData(pedido.criadoEm));
   printer.alignLeft();
   printer.drawLine();
   imprimirItens(printer, pedido);
   printer.drawLine();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.leftRight("TOTAL", moeda.format(pedido.total));
-  printer.bold(false);
+  printer.setTextNormal();
   imprimirPagamentos(printer, pedido);
   imprimirValores(printer, pedido);
   printer.drawLine();
@@ -14037,41 +14041,42 @@ function buildReceipt(config, pedido) {
 function buildDeliverySlip(config, pedido) {
   const printer = criar(config);
   printer.alignCenter();
-  printer.bold(true);
+  printer.setTextQuadArea();
   printer.println("ENTREGA");
+  printer.setTextDoubleHeight();
   printer.println(pedido.loja);
   printer.println(`Pedido #${numeroPedido(pedido)}`);
-  printer.bold(false);
+  printer.setTextNormal();
   printer.println(formatarData(pedido.criadoEm));
   printer.alignLeft();
   printer.drawLine();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.println(pedido.cliente.nome);
-  printer.bold(false);
   if (pedido.cliente.telefone) printer.println(`Tel: ${pedido.cliente.telefone}`);
   imprimirLinhas(printer, pedido.endereco ?? "Endere\xE7o n\xE3o informado");
+  printer.setTextNormal();
   if (pedido.motoboy) printer.println(`Motoboy: ${pedido.motoboy}`);
   if (pedido.itens.length > 0) {
     printer.drawLine();
     imprimirItens(printer, pedido);
   }
   printer.drawLine();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.leftRight("TOTAL", moeda.format(pedido.total));
-  printer.bold(false);
+  printer.setTextNormal();
   imprimirPagamentos(printer, pedido);
   if (pedido.aCobrar !== void 0) {
-    printer.bold(true);
+    printer.setTextDoubleHeight();
     printer.leftRight("A COBRAR", moeda.format(pedido.aCobrar));
-    printer.bold(false);
+    printer.setTextNormal();
   }
   imprimirValores(printer, pedido);
   printer.drawLine();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.println(
     pedido.levarMaquininha ? "LEVAR MAQUININHA: SIM" : "LEVAR MAQUININHA: N\xC3O"
   );
-  printer.bold(false);
+  printer.setTextNormal();
   if (pedido.observacao) printer.println(`Obs: ${pedido.observacao}`);
   printer.newLine();
   printer.cut();
@@ -14080,11 +14085,11 @@ function buildDeliverySlip(config, pedido) {
 function buildCompletedDeliverySlip(config, pedido) {
   const printer = criar(config);
   printer.alignCenter();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.println("ENTREGA CONCLUIDA");
   printer.println(pedido.loja);
   printer.println(`Pedido #${numeroPedido(pedido)}`);
-  printer.bold(false);
+  printer.setTextNormal();
   printer.println(formatarData(pedido.criadoEm));
   printer.alignLeft();
   printer.drawLine();
@@ -14092,9 +14097,9 @@ function buildCompletedDeliverySlip(config, pedido) {
   imprimirLinhas(printer, pedido.endereco);
   if (pedido.motoboy) printer.println(`Motoboy: ${pedido.motoboy}`);
   printer.drawLine();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.leftRight("TOTAL", moeda.format(pedido.total));
-  printer.bold(false);
+  printer.setTextNormal();
   imprimirPagamentos(printer, pedido);
   imprimirValores(printer, pedido);
   printer.newLine();
@@ -14104,9 +14109,9 @@ function buildCompletedDeliverySlip(config, pedido) {
 function buildTestReceipt(config) {
   const printer = criar(config);
   printer.alignCenter();
-  printer.bold(true);
+  printer.setTextDoubleHeight();
   printer.println("TESTE DE IMPRESS\xC3O");
-  printer.bold(false);
+  printer.setTextNormal();
   printer.println("Acentua\xE7\xE3o: \xE7\xE3o \xE3 \xE9 \xFC \xF4 \xE0");
   printer.println(`Colunas: ${config.columns}`);
   printer.println(formatarData((/* @__PURE__ */ new Date()).toISOString()));
